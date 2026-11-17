@@ -276,7 +276,7 @@ Use these if your textures or plates are in another linear space.
 
 | Role | Colour space |
 | --- | --- |
-| `scene_linear`, `rendering`, `compositing_linear`, `default_float` | ACEScg |
+| `scene_linear`, `rendering`, | ACEScg |
 | `reference`, `aces_interchange` | ACES2065-1 |
 | `color_timing`, `compositing_log` | ACEScct |
 | `color_picking`, `texture_paint`, `default_byte` | sRGB Encoded Rec.709 (sRGB) |
