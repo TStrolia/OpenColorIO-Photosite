@@ -8,13 +8,13 @@ Photosite adds photographic views to the stock ACES 2.0 OCIO configuration. Pick
 shown with a mirrorless camera's exposure latitude, clipping points, tone curve and colour rendering, as an unedited
 photograph straight out of the camera would look.
 
-Current release: **v0.01.02**. It is available for OCIO 2.5 and OCIO 2.4. Each release folder is self-contained: the
+Current release: **v0.01.07**. It is available for OCIO 2.5 and OCIO 2.4. Each release folder is self-contained: the
 config and its `luts/` folder are all it needs, so older release folders can be kept or deleted freely.
 
 <p align="center">
-  <img src="docs/img/photosite_contactsheet_jpgportrait.jpg" alt="Contact sheet of 48 shader balls (twelve hues at three saturation steps, plus a grey ramp) shown through the Photosite JPG Portrait view on the sRGB display" width="100%">
+  <img src="docs/img/photosite_contactsheet_jpgstandard.jpg" alt="Contact sheet of 48 shader balls (twelve hues at three saturation steps, plus a grey ramp) shown through the Photosite JPG Standard view on the sRGB display" width="100%">
 </p>
-<p align="center"><em>The same shader balls shown through <strong>Photosite | sRGB - Display | JPG Portrait</strong>.</em></p>
+<p align="center"><em>The same shader balls shown through <strong>Photosite | sRGB - Display | JPG Standard</strong>.</em></p>
 
 ---
 
@@ -128,9 +128,15 @@ Each JPG view shows the photograph the camera's picture profile produces, with w
 adjustments. Each view does the following, in order:
 
 1. Converts the scene to the camera's white-balanced sensor RGB.
-2. Clips each channel at the sensor's real saturation point.
-3. Applies the picture profile, stored as a 65³ camera-RGB lattice.
-4. Converts the result to the selected display with relative-colorimetric clipping.
+2. Holds colours inside the sensor's spectral gamut: a camera cannot record a colour purer than a single wavelength, so
+   values beyond it are brought back to the edge.
+3. Clips each channel at the sensor's real saturation point.
+4. Applies the picture profile, stored as a 65³ camera-RGB lattice.
+5. Converts the result to the selected display with relative-colorimetric clipping.
+
+In **JPG Standard**, red and blue output channels also clip on their own, as in the camera's own JPEGs: once a highlight's
+red or blue output is full, more of that colour changes nothing. Bright reds turn orange, then yellow, then white, never
+magenta; bright blues turn sky blue, then cyan, then white, never violet.
 
 Each profile's colour response and exposure-dependent colour shifts are included, and the neutral tone is the camera
 JPEG's own measured curve at every exposure: scene 0.18 renders as the camera's middle grey, whites clip where the camera's
@@ -272,41 +278,103 @@ Use these if your textures or plates are in another linear space.
 
 **Data:** Raw, for non-colour data.
 
-**Key roles:**
+**Roles:** the nine stock ACES 2.0 roles, unchanged, plus a few that applications read:
 
 | Role | Colour space |
 | --- | --- |
-| `scene_linear`, `rendering`, `compositing_linear`, `default_float` | ACEScg |
+| `scene_linear`, `rendering`, `default_float` | ACEScg |
 | `reference`, `aces_interchange` | ACES2065-1 |
-| `color_timing`, `compositing_log` | ACEScct |
-| `color_picking`, `texture_paint`, `default_byte` | sRGB Encoded Rec.709 (sRGB) |
+| `cie_xyz_d65_interchange` | CIE XYZ-D65 - Display-referred |
+| `color_timing`, `compositing_log`, `matte_paint` | ACEScct |
+| `color_picking`, `texture_paint`, `default_byte`, `default_sequencer` | sRGB Encoded Rec.709 (sRGB) |
 | `data` | Raw |
 
-Roles for Substance 3D Painter's bitmap import and export are included.
+`default_byte`, `default_float` and `default_sequencer` are Blender's roles. `default_view_transform` is
+**Un-tone-mapped**, as in the stock ACES configs. It only bridges scene-referred and display-referred colour spaces,
+so a display-space image converts to scene-linear without an inverse tone curve. It does not choose the default view:
+JPG Standard is still the first view on each display.
+
+**Substance 3D Painter roles:**
+
+| Painter setting | Colour space |
+| --- | --- |
+| Standard sRGB, Substance materials | sRGB Encoded Rec.709 (sRGB) |
+| Import and export, 8-bit and 16-bit | sRGB Encoded Rec.709 (sRGB) |
+| Import and export, floating point | ACEScg |
+
+### Scene-linear texture exports
+
+Export colour textures as **half-float EXR (16f)** or **full-float EXR (32f)**. These use ACEScg by default. Select the
+file format and floating-point depth explicitly in Painter's export settings. 8-bit and 16-bit integer exports are
+sRGB-encoded, which is the correct encoding for integer images. OCIO roles choose default colour conversions; they cannot
+force the exporter to write a particular format or bit depth.
+
+For a downstream workflow requiring Rec.709 primaries, explicitly select **Linear Rec.709 (sRGB)** and convert into it.
+Tag that file accurately, for example `wood_basecolor.lin_rec709.1001.exr`. Avoid baking any display/view rendering,
+camera look or tone mapping into colour textures. Non-colour maps use **Raw/data** and bypass colour conversion.
+
+Existing Painter projects keep their saved colour selections. Check their effective colour settings after loading a new
+config.
 
 **Viewing rules.** Scene-linear and log images are offered the JPG views. Display-encoded images (sRGB, video) are offered
 the video views, so a texture is never shown through a camera curve by mistake.
 
 ## File rules
 
-Colour spaces are assigned from file names. The first match wins:
+Colour spaces are assigned from file names, following the stock ACES and SideFX Houdini configs: a short list of
+predictable rules that only ever pick a scene-referred colour space. The first match wins:
 
-1. **A token right before the extension.** For example, `wood_albedo_ACEScg.tx` reads as ACEScg and `plate_lin_rec709.exr`
-   as Linear Rec.709. Recognised tokens include `raw`, `data`, `noncolor`, `acescg`, `lin_ap1`, `aces2065_1`, `lin_ap0`,
-   `acescct`, `acescc`, `lin_rec709`, `lin_srgb`, `lin_rec2020`, `lin_p3d65`, `lin_adobergb`, `cie_xyz_d65`, `srgb`,
-   `srgb_p3d65`, `srgb_ap1`, `g18_rec709`, `g22_rec709`, `g24_rec709`, `rec1886`, `g22_ap1` and `adobergb`.
-2. **The same tokens anywhere in the file name.**
-3. **PBR data maps read as Raw.** These include normal, bump, height, displacement, roughness, glossiness, metallic,
-   ambient occlusion, cavity, curvature, thickness and anisotropy maps.
-4. **A folder named by a token,** for example `textures/srgb/wood.png`.
-5. **Mip containers keep the encoding of their source.** For example, `wood.png.tx` reads as sRGB and `sky.exr.tx` as
-   ACEScg.
-6. **Defaults by file type:**
-   - 8-bit image formats (png, jpg, tif, tga, psd and so on) read as sRGB;
-   - `.exr` reads as ACEScg;
-   - `.hdr` reads as Linear Rec.709;
-   - movies read as Gamma 2.4 Rec.709;
+1. **A colour-space token as the last word of the file name.** The token may be followed by a UDIM/frame number
+   (`1001`, `<UDIM>`, `####`, `%04d`, `$F4`, `u1_v2`), a resolution (`4k`), a version (`v002`), `_map` and the extension.
+   Because only the last token counts, `wood.ACEScg_srgb_texture.1001.tx` reads as sRGB and
+   `wood.srgb_texture_ACEScg.1001.tx` as ACEScg. Tokens are case-insensitive:
+
+   | Token | Colour space |
+   | --- | --- |
+   | `acescg`, `lin_ap1` | ACEScg |
+   | `aces2065_1`, `lin_ap0` | ACES2065-1 |
+   | `lin_rec709`, `lin_srgb`, `linear_srgb` | Linear Rec.709 (sRGB) |
+   | `lin_rec2020`, `lin_p3d65`, `lin_displayp3`, `lin_adobergb` | the matching linear space |
+   | `srgb`, `srgb_tx`, `srgb_texture` | sRGB Encoded Rec.709 (sRGB) |
+   | `srgb_p3d65`, `p3d65`, `displayp3` | sRGB Encoded P3-D65 |
+   | `adobergb` | Gamma 2.2 Encoded AdobeRGB |
+   | `acescct`, `acescc` | ACEScct, ACEScc |
+   | `raw`, `data`, `none`, `noncolor` | Raw |
+
+   The full name of each of those colour spaces works too, for example
+   `horn_maple_basecolor.sRGB Encoded Rec.709 (sRGB).1009.exr`.
+2. **PBR data maps read as Raw** when the last word is a data map: normal, bump, height, displacement, roughness,
+   glossiness, metallic, ambient occlusion (`ao`), cavity, curvature, thickness, opacity, mask, ORM/ARM, IOR, anisotropy
+   and the OpenPBR weight and roughness inputs. `wood_normal_4k.png` is Raw, while `mask_basecolor.png` is sRGB.
+3. **Mip containers keep their source encoding.** `wood.png.tx` reads as sRGB and `sky.hdr.tx` as Linear Rec.709.
+4. **Defaults by file type:**
+   - png, jpg, tif, tga, psd and similar extensions read as sRGB, regardless of actual bit depth;
+   - `.exr`, `.tx`, `.tex` and `.rat` read as ACEScg;
+   - `.hdr` and `.pfm` read as Linear Rec.709;
+   - movies read as Gamma 2.4 Encoded Rec.709;
    - anything else reads as ACEScg.
+
+Folder names are ignored, so `D:/data/textures/wood_albedo.png` is sRGB. Rarely used encodings (Gamma 1.8/2.2/2.4
+Rec.709, the AP1 encodings, CIE XYZ) and display colour spaces have no token. Choose them in the application when needed.
+These rules are filename conventions, not image-metadata inspection. An application's own per-texture setting (for
+example a MaterialX signature or USD `sourceColorSpace`) always takes precedence.
+
+## Building v0.01.07
+
+From the parent `CMOS_OCIO` repository, use Python with OpenColorIO 2.5.2 installed:
+
+```powershell
+python PhotoCMOS/release_photosite_v0.01.07.py --release
+```
+
+Without `--release` this writes only the `PhotoCMOS/TESTS/2_4/` and `2_5/` test configs and LUT folders. With it, it also
+writes both self-contained release folders under `OpenColorIO_Photosite/releases/v0.01.07/` and deterministic ZIPs under
+`OpenColorIO_Photosite/dist/`. It starts from the v0.01.04 release, which must be present, adds the sensor spectral-gamut
+stage and installs the JPG Standard lattices from `PhotoCMOS/CUBE/v0.01.07/`. `--source-root`, `--test-root`,
+`--release-root` and `--dist-root` allow isolated builds.
+
+Run `PhotoCMOS/TESTS/test_photosite_v0.01.07.py` separately with OpenColorIO 2.4.2 and 2.5.2 to test the test and release
+configs against v0.01.04 and v0.01.06. `--report` writes a JSON result.
 
 ---
 
@@ -325,6 +393,11 @@ Photosite assumes **0.18 is middle grey as the camera's meter would place it**. 
 
 ## Compatibility
 
-- **Tested:** both configs validate and render identically under OpenColorIO 2.5.2 and 2.4.2, on CPU and GPU (GLSL).
-  Testing was performed in BMD Fusion Studio and Houdini.
+- **v0.01.07 validation:** native OCIO 2.4.2/2.5.2 config, role and filename checks; every non-camera view identical
+  to v0.01.04; the sensor spectral gamut; red and blue highlights that move monotonically toward yellow and cyan and
+  reach white; and GLSL shader extraction. Shader extraction does not establish GPU execution in a host. The JPG
+  Standard highlight behaviour was checked against bracketed in-camera JPEGs of red, green and blue objects shot up to
+  clipping.
+- **Host testing:** earlier versions were tested in BMD Fusion Studio and Houdini; v0.01.07 was checked visually by the
+  author. Live Painter testing remains to be performed.
 - **Other applications:** any application with OCIO 2.4 or newer can load the matching config.
